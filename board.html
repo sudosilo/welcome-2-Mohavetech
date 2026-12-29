@@ -49,6 +49,10 @@ button{font:600 18px Fira,system-ui,sans-serif;background:var(--brick);color:#ff
 button.alt{background:#fff;color:var(--brick);box-shadow:inset 0 0 0 2px var(--brick)}
 button:disabled{opacity:.6}
 .msg{margin-top:16px;font-weight:600;min-height:1.5em}
+details{border-top:1px solid var(--line);padding:4px 0}
+summary{font-weight:600;padding:12px 0;cursor:pointer}
+summary:focus-visible{outline:3px solid var(--brick);outline-offset:3px}
+details p{padding:0 0 14px;white-space:pre-line}
 .next{font-size:22px;font-weight:600;margin-top:10px}
 </style>
 </head>
@@ -57,11 +61,13 @@ button:disabled{opacity:.6}
 <main>
 <div class="wrap" id="gate" hidden><h1>Board sign in</h1><p class="lead">This room is for board business only.</p>
 <form id="login"><label for="em">Email</label><input id="em" type="email" autocomplete="username" required><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required><button>Sign in</button><p class="msg" id="lm" role="status"></p></form></div>
-<div id="room" hidden>
-<div class="wrap"><h1>The board</h1><h2>Next meeting</h2><p class="next" id="next"></p>
-<form id="tf"><label for="tm">Daily meeting time</label><input id="tm" type="time" required><button>Save time</button><button class="alt" type="button" id="cal">Add to calendar</button><p class="msg" id="tmsg" role="status"></p></form></div>
+<div id="room" hidden><!-- PURPLE EDIT: live hour layout, agenda first, settings last -->
+<div class="wrap"><h1>The board</h1><p class="next" id="next"></p>
+<h2 style="margin-top:32px">Agenda</h2><div id="agenda"></div>
+<h2 style="margin-top:40px">Your seat</h2><form id="cf"><label for="ct">Speak as the Chair</label><textarea id="ct" maxlength="6000" required></textarea><button>Post to the board</button><p class="msg" id="cmsg" role="status"></p></form>
+<h2 style="margin-top:36px">Minutes</h2><div id="minutes"></div></div>
 <div class="seats"><div class="wrap"><h2>Members</h2><div id="seats"></div></div></div>
-<div class="wrap"><!-- PURPLE EDIT: Chair seat --><h2>Your seat</h2><form id="cf"><label for="ct">Speak as the Chair</label><textarea id="ct" maxlength="2000" required></textarea><button>Post to the board</button><p class="msg" id="cmsg" role="status"></p></form><h2 style="margin-top:36px">Minutes</h2><div id="minutes"></div><button class="alt" id="out">Sign out</button></div>
+<div class="wrap"><h2>Meeting time</h2><form id="tf"><label for="tm">Daily meeting time</label><input id="tm" type="time" required><button>Save time</button><button class="alt" type="button" id="cal">Add to calendar</button><p class="msg" id="tmsg" role="status"></p></form><button class="alt" id="out">Sign out</button></div>
 </div>
 </main>
 <script>
@@ -82,14 +88,15 @@ button:disabled{opacity:.6}
     opt=opt||{};opt.headers={apikey:K,Authorization:'Bearer '+ses.a,'Content-Type':'application/json',Prefer:'return=representation'};
     var r=await fetch(U+'/rest/v1/'+path,opt);if(!r.ok){var e=new Error('Error '+r.status);e.status=r.status;throw e}return r.json();
   }
-  function leave(m){keep(null);$('pw').value='';['seats','minutes','next'].forEach(function(i){$(i).textContent=''});show(false);$('lm').textContent=m||''}
+  function leave(m){keep(null);$('pw').value='';last='';['seats','minutes','next','agenda'].forEach(function(i){$(i).textContent=''});show(false);$('lm').textContent=m||''}
   function when(){
     if(!set.meet_at)return null;
     var p=set.meet_at.split(':'),d=new Date();d.setHours(+p[0],+p[1],0,0);if(d<=new Date())d.setDate(d.getDate()+1);return d;
   }
   function next(){var d=when();$('next').textContent=d?d.toLocaleString('en-US',{weekday:'long',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}):'No time set yet.';$('tm').value=set.meet_at?set.meet_at.slice(0,5):'';$('cal').hidden=!d}
-  var col={},Q='board_minutes?select=member,day,body,vote,reason,created_at&order=day.desc,created_at&limit=300';
+  var col={},Q='board_minutes?select=member,day,body,vote,reason,created_at&order=day.desc,created_at.desc&limit=300',last='';
   function draw(list){
+    var k=JSON.stringify(list);if(k===last)return;last=k;
     var box=$('minutes'),day='',s;box.textContent='';if(!list.length)box.append(el('p','','No meetings yet.'));
     list.forEach(function(e){
       if(e.day!==day){day=e.day;s=el('section','day');s.append(el('h3','',new Date(day+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'})));box.append(s)}
@@ -97,11 +104,12 @@ button:disabled{opacity:.6}
       if(e.vote)d.append(el('p','vote','Vote: '+e.vote+(e.reason?'. '+e.reason:'')));s.append(d)});
   }
   async function open(){
-    var a=await Promise.all([api('board_settings?select=meet_at,tz'),api('board_members?select=name,color,seat&order=joined'),api(Q)]);
+    var a=await Promise.all([api('board_settings?select=meet_at,tz'),api('board_members?select=name,color,seat&order=joined'),api(Q),api('board_agenda?select=title,body,decision&order=position')]);
     if(!a[0].length)return leave('That login is not on the board.');
     set=a[0][0];next();col={};$('seats').textContent='';
     a[1].forEach(function(m){col[m.name]=m.color;var r=el('div','seat'),d=el('span','dot'),t=el('span');d.style.background=m.color;t.append(el('b','',m.name),el('span','',m.seat));r.append(d,t);$('seats').append(r)});
-    draw(a[2]);
+    draw(a[2]);$('agenda').textContent='';
+    a[3].forEach(function(t,i){var d=el('details');d.append(el('summary','',(i+1)+'. '+t.title+(t.decision?' (decided)':'')),el('p','',t.body));if(t.decision)d.append(el('p','','Decision: '+t.decision));$('agenda').append(d)});
     show(true);
   }
   $('login').addEventListener('submit',async function(ev){
@@ -119,7 +127,7 @@ button:disabled{opacity:.6}
     try{await api('board_minutes',{method:'POST',body:JSON.stringify({member:'Chair',day:day,body:t})});$('ct').value='';$('cmsg').textContent='Posted.';draw(await api(Q))}
     catch(e){$('cmsg').textContent=$('ct').value?'Not posted. '+e.message:'Posted. The list could not refresh.'}
     b.disabled=false});
-  setInterval(function(){if(ses&&!$('room').hidden&&!document.hidden)api(Q).then(function(l){if(ses)draw(l)}).catch(function(){})},60000);
+  setInterval(function(){if(ses&&!$('room').hidden&&!document.hidden)api(Q).then(function(l){if(ses)draw(l)}).catch(function(){})},20000);
   $('cal').addEventListener('click',function(){
     function z(n){return(n<10?'0':'')+n}
     function f(d){return''+d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'T'+z(d.getHours())+z(d.getMinutes())+'00'}
